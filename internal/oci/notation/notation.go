@@ -151,18 +151,40 @@ type trustStore struct {
 func (s trustStore) GetCertificates(ctx context.Context, storeType truststore.Type, namedStore string) ([]*x509.Certificate, error) {
 	certs := []*x509.Certificate{}
 	for _, data := range s.certs {
-		raw := data
-		block, _ := pem.Decode(raw)
-		if block != nil {
-			raw = block.Bytes
-		}
-
-		cert, err := x509.ParseCertificates(raw)
+		cert, err := parseCertificates(data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse certificate '%s': %s", namedStore, err)
+			return nil, fmt.Errorf("failed to parse certificate '%s': %w", namedStore, err)
 		}
 
 		certs = append(certs, cert...)
+	}
+
+	return certs, nil
+}
+
+// parseCertificates parses every certificate in data, which is either a bundle
+// of one or more PEM blocks or raw DER. PEM blocks of other types, such as
+// private keys, are skipped.
+func parseCertificates(data []byte) ([]*x509.Certificate, error) {
+	block, rest := pem.Decode(data)
+	if block == nil {
+		return x509.ParseCertificates(data)
+	}
+
+	var certs []*x509.Certificate
+	for ; block != nil; block, rest = pem.Decode(rest) {
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		parsed, err := x509.ParseCertificates(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		certs = append(certs, parsed...)
+	}
+
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("no certificates found in PEM data")
 	}
 
 	return certs, nil
