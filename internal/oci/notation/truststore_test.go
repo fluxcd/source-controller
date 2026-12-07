@@ -52,6 +52,8 @@ func TestTrustStoreGetCertificates(t *testing.T) {
 		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	}
 
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("key")})
+
 	first, second, third := newCert("first"), newCert("second"), newCert("third")
 
 	tests := []struct {
@@ -66,6 +68,8 @@ func TestTrustStoreGetCertificates(t *testing.T) {
 		{name: "DER", certs: [][]byte{first}, want: []string{"first"}},
 		{name: "invalid second block", certs: [][]byte{slices.Concat(toPEM(first), toPEM([]byte("invalid")))}, wantErr: true},
 		{name: "invalid data", certs: [][]byte{[]byte("invalid")}, wantErr: true},
+		{name: "non-certificate blocks skipped", certs: [][]byte{slices.Concat(keyPEM, toPEM(first), keyPEM, toPEM(second))}, want: []string{"first", "second"}},
+		{name: "no certificate blocks", certs: [][]byte{keyPEM}, wantErr: true},
 	}
 
 	for _, tt := range tests {
