@@ -153,7 +153,7 @@ func (s trustStore) GetCertificates(ctx context.Context, storeType truststore.Ty
 	for _, data := range s.certs {
 		cert, err := parseCertificates(data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse certificate '%s': %s", namedStore, err)
+			return nil, fmt.Errorf("failed to parse certificate '%s': %w", namedStore, err)
 		}
 
 		certs = append(certs, cert...)
