@@ -22,6 +22,23 @@ jobs:
       dockerhub-oidc-connection-id: 035cba4a-419e-4ed6-9035-ee318cb96639
     secrets:
       github-token: ${{ secrets.GITHUB_TOKEN }}
+  dockerhub-token:
+    needs: [release]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # for exchanging the GitHub OIDC token for a Docker Hub token.
+    outputs:
+      token: ${{ steps.oidc.outputs.token }}
+    steps:
+      - name: Get Docker Hub OIDC token
+        id: oidc
+        uses: docker/oidc-action@96ba694c64860c7209bcd1ede7d698c71564ef78 # v1.2.0
+        with:
+          connection-id: 035cba4a-419e-4ed6-9035-ee318cb96639
+          expires-in: 3600
+          # Required to forward the token as a job output.
+          mask-token: 'false'
   release-provenance:
     needs: [release]
     permissions:
@@ -35,20 +52,20 @@ jobs:
       base64-subjects: "${{ needs.release.outputs.release-digests }}"
       upload-assets: true
   dockerhub-provenance:
-    needs: [release]
+    needs: [release, dockerhub-token]
     permissions:
       contents: read # for reading the repository code.
       actions: read # for detecting the Github Actions environment.
       id-token: write # for creating OIDC tokens for signing.
       packages: write # for uploading attestations.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0
     with:
       image: ${{ needs.release.outputs.image-name }}
       digest: ${{ needs.release.outputs.image-digest }}
-      registry-username: ${{ github.repository_owner == 'fluxcd' && 'fluxcdbot' || github.repository_owner }}
+      registry-username: ${{ github.repository_owner }}
     secrets:
-      registry-password: ${{ secrets.DOCKER_FLUXCD_PASSWORD }}
+      registry-password: ${{ needs.dockerhub-token.outputs.token }}
   ghcr-provenance:
     needs: [release]
     permissions:
