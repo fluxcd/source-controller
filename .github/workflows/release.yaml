@@ -15,13 +15,13 @@ jobs:
       contents: write # for creating the GitHub release.
       id-token: write # for creating OIDC tokens for signing.
       packages: write # for pushing and signing container images.
-    uses: fluxcd/gha-workflows/.github/workflows/controller-release.yaml@v0.17.0
+    uses: fluxcd/gha-workflows/.github/workflows/controller-release.yaml@dockerhub-oidc
     with:
       controller: ${{ github.event.repository.name }}
       release-candidate-prefix: ${{ github.event.inputs.tag }}
+      dockerhub-oidc-connection-id: 035cba4a-419e-4ed6-9035-ee318cb96639
     secrets:
       github-token: ${{ secrets.GITHUB_TOKEN }}
-      dockerhub-token: ${{ secrets.DOCKER_FLUXCD_PASSWORD }}
   release-provenance:
     needs: [release]
     permissions:
