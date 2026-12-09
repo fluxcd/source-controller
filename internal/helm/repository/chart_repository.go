@@ -270,6 +270,7 @@ func (r *ChartRepository) getChartVersion(name, ver string) (*repo.ChartVersion,
 // DownloadChart confirms the given repo.ChartVersion has a downloadable URL,
 // and then attempts to download the chart using the Client and Options of the
 // ChartRepository. It returns a bytes.Buffer containing the chart data.
+// The response body is limited to helm.MaxChartSize bytes.
 func (r *ChartRepository) DownloadChart(chart *repo.ChartVersion) (*bytes.Buffer, error) {
 	if len(chart.URLs) == 0 {
 		return nil, fmt.Errorf("chart '%s' has no downloadable URLs", chart.Name)
@@ -284,8 +285,13 @@ func (r *ChartRepository) DownloadChart(chart *repo.ChartVersion) (*bytes.Buffer
 		return nil, err
 	}
 
+	maxSize, err := maxResponseBodySize(helm.MaxChartSize)
+	if err != nil {
+		return nil, err
+	}
+
 	t := transport.NewOrIdle(r.tlsConfig)
-	clientOpts := append(r.Options, getter.WithTransport(t))
+	clientOpts := append(r.Options, getter.WithTransport(t), maxSize)
 	defer transport.Release(t)
 
 	return r.Client.Get(resolvedUrl, clientOpts...)
@@ -371,8 +377,7 @@ func (r *ChartRepository) LoadFromPath() error {
 
 // DownloadIndex attempts to download the chart repository index using
 // the Client and set Options, and writes the index to the given io.Writer.
-// Upon download, the index is copied to the writer if the index size
-// does not exceed the maximum index file size. Otherwise, it returns an error.
+// The response body is limited to maxSize bytes.
 // A url.Error is returned if the URL failed to parse.
 func (r *ChartRepository) DownloadIndex(w io.Writer, maxSize int64) (err error) {
 	r.RLock()
@@ -385,18 +390,19 @@ func (r *ChartRepository) DownloadIndex(w io.Writer, maxSize int64) (err error) 
 	u.RawPath = path.Join(u.RawPath, "index.yaml")
 	u.Path = path.Join(u.Path, "index.yaml")
 
+	maxBodySize, err := maxResponseBodySize(maxSize)
+	if err != nil {
+		return err
+	}
+
 	t := transport.NewOrIdle(r.tlsConfig)
-	clientOpts := append(r.Options, getter.WithTransport(t))
+	clientOpts := append(r.Options, getter.WithTransport(t), maxBodySize)
 	defer transport.Release(t)
 
 	var res *bytes.Buffer
 	res, err = r.Client.Get(u.String(), clientOpts...)
 	if err != nil {
 		return err
-	}
-
-	if int64(res.Len()) > maxSize {
-		return fmt.Errorf("index exceeds the maximum index file size of %d bytes", maxSize)
 	}
 
 	if _, err = io.Copy(w, res); err != nil {
@@ -531,4 +537,12 @@ func ignoreSkippableChartValidationError(err error) error {
 	}
 
 	return err
+}
+
+// maxResponseBodySize rejects limits Helm can't enforce: zero disables it and negative values overflow uint64.
+func maxResponseBodySize(limit int64) (getter.Option, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("invalid maximum response size of %d bytes", limit)
+	}
+	return getter.WithMaxResponseBodySize(uint64(limit)), nil
 }
