@@ -612,6 +612,18 @@ func (r *OCIRepositoryReconciler) reconcileSource(ctx context.Context, sp *patch
 			conditions.MarkTrue(obj, sourcev1.FetchFailedCondition, e.Reason, "%s", e)
 			return sreconcile.ResultEmpty, e
 		}
+		// Untar stops at the tar end-of-archive marker, while the layer digest
+		// is only verified once the compressed stream reaches EOF. This Copy
+		// forces go-containerregistry to reach the point of the stream that
+		// triggers the digest verification.
+		if _, err = io.Copy(io.Discard, blob); err != nil {
+			e := serror.NewGeneric(
+				fmt.Errorf("failed to verify layer contents from artifact: %w", err),
+				sourcev1.OCILayerOperationFailedReason,
+			)
+			conditions.MarkTrue(obj, sourcev1.FetchFailedCondition, e.Reason, "%s", e)
+			return sreconcile.ResultEmpty, e
+		}
 	case sourcev1.OCILayerCopy:
 		metadata.Path = fmt.Sprintf("%s.tgz", r.digestFromRevision(metadata.Revision))
 		file, err := os.Create(filepath.Join(dir, metadata.Path))
