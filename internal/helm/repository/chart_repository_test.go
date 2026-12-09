@@ -20,10 +20,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -451,12 +454,150 @@ func TestChartRepository_DownloadIndex(t *testing.T) {
 		g.Expect(mg.LastCalledURL).To(Equal(r.URL + "/index.yaml"))
 		g.Expect(err).To(BeNil())
 	})
+}
 
-	t.Run("download index size error", func(t *testing.T) {
-		buf := bytes.NewBuffer([]byte{})
-		g.Expect(r.DownloadIndex(buf, int64(len(b)-1))).To(HaveOccurred())
-		g.Expect(mg.LastCalledURL).To(Equal(r.URL + "/index.yaml"))
-	})
+// bodyServer serves size bytes and counts the requests it receives.
+func bodyServer(t *testing.T, size int64) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		chunk := bytes.Repeat([]byte("a"), 32*1024)
+		for written := int64(0); written < size; written += int64(len(chunk)) {
+			if r.Context().Err() != nil {
+				return
+			}
+			n := min(int64(len(chunk)), size-written)
+			if _, err := w.Write(chunk[:n]); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &requests
+}
+
+func newHTTPChartRepository(t *testing.T, url string) *ChartRepository {
+	t.Helper()
+	c, err := helmgetter.NewHTTPGetter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &ChartRepository{
+		URL:     url,
+		Client:  c,
+		RWMutex: &sync.RWMutex{},
+	}
+}
+
+func TestChartRepository_DownloadIndex_MaxSize(t *testing.T) {
+	const limit = 1024
+
+	tests := []struct {
+		name     string
+		bodySize int64
+		maxSize  int64
+		wantErr  string
+	}{
+		{
+			name:     "index at the limit",
+			bodySize: limit,
+			maxSize:  limit,
+		},
+		{
+			name:     "index over the limit",
+			bodySize: limit + 1,
+			maxSize:  limit,
+			wantErr:  "exceeds maximum allowed size of 1024 bytes",
+		},
+		{
+			name:     "non-positive limit",
+			bodySize: limit,
+			maxSize:  0,
+			wantErr:  "invalid maximum response size of 0 bytes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			srv, requests := bodyServer(t, tt.bodySize)
+			r := newHTTPChartRepository(t, srv.URL)
+
+			buf := &bytes.Buffer{}
+			err := r.DownloadIndex(buf, tt.maxSize)
+			if tt.wantErr != "" {
+				g.Expect(err).To(HaveOccurred())
+				g.Expect(err.Error()).To(ContainSubstring(tt.wantErr))
+				g.Expect(int64(buf.Len())).To(BeZero())
+				if tt.maxSize <= 0 {
+					g.Expect(requests.Load()).To(BeZero())
+				}
+				return
+			}
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(int64(buf.Len())).To(Equal(tt.bodySize))
+		})
+	}
+}
+
+func TestChartRepository_DownloadChart_MaxSize(t *testing.T) {
+	const limit = 1024
+
+	maxChartSize := helm.MaxChartSize
+	t.Cleanup(func() { helm.MaxChartSize = maxChartSize })
+
+	tests := []struct {
+		name         string
+		bodySize     int64
+		maxChartSize int64
+		wantErr      string
+	}{
+		{
+			name:         "chart at the limit",
+			bodySize:     limit,
+			maxChartSize: limit,
+		},
+		{
+			name:         "chart over the limit",
+			bodySize:     limit + 1,
+			maxChartSize: limit,
+			wantErr:      "exceeds maximum allowed size of 1024 bytes",
+		},
+		{
+			name:         "non-positive limit",
+			bodySize:     limit,
+			maxChartSize: -1,
+			wantErr:      "invalid maximum response size of -1 bytes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			helm.MaxChartSize = tt.maxChartSize
+
+			srv, requests := bodyServer(t, tt.bodySize)
+			r := newHTTPChartRepository(t, srv.URL)
+
+			cv := &repo.ChartVersion{
+				Metadata: &chart.Metadata{Name: "chart"},
+				URLs:     []string{"charts/chart-1.0.0.tgz"},
+			}
+			res, err := r.DownloadChart(cv)
+			if tt.wantErr != "" {
+				g.Expect(err).To(HaveOccurred())
+				g.Expect(err.Error()).To(ContainSubstring(tt.wantErr))
+				g.Expect(res).To(BeNil())
+				if tt.maxChartSize <= 0 {
+					g.Expect(requests.Load()).To(BeZero())
+				}
+				return
+			}
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(int64(res.Len())).To(Equal(tt.bodySize))
+		})
+	}
 }
 
 func TestChartRepository_StrategicallyLoadIndex(t *testing.T) {
