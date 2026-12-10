@@ -17,12 +17,16 @@ limitations under the License.
 package controller
 
 import (
+	gotar "archive/tar"
+	"bytes"
+	"compress/gzip"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path"
@@ -2716,6 +2720,149 @@ func TestOCIRepository_reconcileSource_noop(t *testing.T) {
 			if tt.afterFunc != nil {
 				tt.afterFunc(g, artifact)
 			}
+		})
+	}
+}
+
+func TestOCIRepository_reconcileSource_layerDigestMismatch(t *testing.T) {
+	g := NewWithT(t)
+
+	// Uncompressed gzip blocks keep both layers the same size, so only the
+	// digest check can tell them apart.
+	newLayer := func(content string) []byte {
+		var tarBuf bytes.Buffer
+		tw := gotar.NewWriter(&tarBuf)
+		g.Expect(tw.WriteHeader(&gotar.Header{
+			Name: "marker.txt", Mode: 0o644, Size: int64(len(content)), Format: gotar.FormatUSTAR,
+		})).To(Succeed())
+		_, err := tw.Write([]byte(content))
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(tw.Close()).To(Succeed())
+
+		var gzBuf bytes.Buffer
+		gw, err := gzip.NewWriterLevel(&gzBuf, gzip.NoCompression)
+		g.Expect(err).ToNot(HaveOccurred())
+		_, err = gw.Write(tarBuf.Bytes())
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(gw.Close()).To(Succeed())
+		return gzBuf.Bytes()
+	}
+	sha := func(b []byte) gcrv1.Hash {
+		h, _, err := gcrv1.SHA256(bytes.NewReader(b))
+		g.Expect(err).ToNot(HaveOccurred())
+		return h
+	}
+
+	expectedLayer := newLayer("expected\n")
+	servedLayer := newLayer("replaced\n")
+	g.Expect(servedLayer).To(HaveLen(len(expectedLayer)))
+	layerDigest := sha(expectedLayer)
+	g.Expect(sha(servedLayer)).ToNot(Equal(layerDigest))
+
+	config := []byte("{}")
+	manifest, err := json.Marshal(gcrv1.Manifest{
+		SchemaVersion: 2,
+		MediaType:     "application/vnd.oci.image.manifest.v1+json",
+		Config: gcrv1.Descriptor{
+			MediaType: "application/vnd.oci.empty.v1+json",
+			Digest:    sha(config),
+			Size:      int64(len(config)),
+		},
+		Layers: []gcrv1.Descriptor{{
+			MediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
+			Digest:    layerDigest,
+			Size:      int64(len(expectedLayer)),
+		}},
+	})
+	g.Expect(err).ToNot(HaveOccurred())
+	manifestDigest := sha(manifest)
+
+	tests := []struct {
+		name      string
+		served    []byte
+		operation string
+		wantErr   bool
+	}{
+		{name: "extract matching layer", served: expectedLayer, operation: sourcev1.OCILayerExtract},
+		{name: "extract mismatched layer", served: servedLayer, operation: sourcev1.OCILayerExtract, wantErr: true},
+		{name: "copy mismatched layer", served: servedLayer, operation: sourcev1.OCILayerCopy, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			// Serve the expected manifest, but the configured bytes for its layer.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				var body []byte
+				switch req.URL.Path {
+				case "/v2/":
+				case "/v2/podinfo/manifests/" + manifestDigest.String():
+					body = manifest
+					w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+					w.Header().Set("Docker-Content-Digest", manifestDigest.String())
+				case "/v2/podinfo/blobs/" + layerDigest.String():
+					body = tt.served
+					w.Header().Set("Docker-Content-Digest", layerDigest.String())
+				default:
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+				if req.Method != http.MethodHead {
+					_, _ = w.Write(body)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			clientBuilder := fakeclient.NewClientBuilder().
+				WithScheme(testEnv.GetScheme()).
+				WithStatusSubresource(&sourcev1.OCIRepository{})
+
+			r := &OCIRepositoryReconciler{
+				Client:       clientBuilder.Build(),
+				Recorder:     events.NewFakeRecorder(32, false),
+				Storage:      testStorage,
+				patchOptions: getPatchOptions(ociRepositoryReadyCondition.Owned, "sc"),
+			}
+
+			obj := &sourcev1.OCIRepository{
+				GenerateName: "layer-digest-",
+				Generation:   1,
+				Spec: sourcev1.OCIRepositorySpec{
+					URL:           fmt.Sprintf("oci://%s/podinfo", strings.TrimPrefix(server.URL, "http://")),
+					Reference:     &sourcev1.OCIRepositoryRef{Digest: manifestDigest.String()},
+					LayerSelector: &sourcev1.OCILayerSelector{Operation: tt.operation},
+					Interval:      &metav1.Duration{Duration: interval},
+					Timeout:       &metav1.Duration{Duration: timeout},
+					Insecure:      true,
+				},
+			}
+			g.Expect(r.Client.Create(ctx, obj)).ToNot(HaveOccurred())
+			defer func() {
+				g.Expect(r.Client.Delete(ctx, obj)).ToNot(HaveOccurred())
+			}()
+
+			sp := patch.NewSerialPatcher(obj, r.Client)
+			tmpDir := t.TempDir()
+			got, err := r.reconcileSource(ctx, sp, obj, &meta.Artifact{}, tmpDir)
+
+			if tt.wantErr {
+				g.Expect(err).To(MatchError(And(
+					ContainSubstring("error verifying sha256 checksum"),
+					ContainSubstring(fmt.Sprintf("got %q, want %q", sha(tt.served).String(), layerDigest.String())),
+				)))
+				g.Expect(got).To(Equal(sreconcile.ResultEmpty))
+				g.Expect(conditions.GetReason(obj, sourcev1.FetchFailedCondition)).
+					To(Equal(sourcev1.OCILayerOperationFailedReason))
+				return
+			}
+
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(got).To(Equal(sreconcile.ResultSuccess))
+			content, err := os.ReadFile(filepath.Join(tmpDir, "marker.txt"))
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(string(content)).To(Equal("expected\n"))
 		})
 	}
 }
