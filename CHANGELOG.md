@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.10.3
+
+**Release date:** 2026-12-10
+
+This patch release verifies the digest of every layer of an OCI artifact after
+extracting it, so a truncated or corrupted layer fails the fetch instead of
+publishing an artifact whose contents do not match its digest. It also reads
+every certificate in a notation PEM bundle stored in a Secret, so a signature
+that chains to a certificate after the first one no longer fails verification,
+and an invalid block later in the bundle is reported as an error instead of
+being ignored. Helm index and chart downloads now enforce
+`--helm-index-max-size` and `--helm-chart-max-size` while reading, including
+repackaged charts and HTTP chart dependencies, which were not size-checked
+before. Helm is updated to v4.3.3, which brings Kubernetes to 1.37.2.
+
+Fixes:
+- Verify OCI layer digests after extraction
+  [#2263](https://github.com/fluxcd/source-controller/pull/2263)
+- Read all certificates in a notation PEM bundle
+  [#2256](https://github.com/fluxcd/source-controller/pull/2256)
+- Limit Helm index and chart download sizes
+  [#2260](https://github.com/fluxcd/source-controller/pull/2260)
+
+Improvements:
+- Update Helm to v4.3.3
+  [#2260](https://github.com/fluxcd/source-controller/pull/2260)
+
 ## 1.10.2
 
 **Release date:** 2026-11-20
