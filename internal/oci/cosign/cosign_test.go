@@ -17,7 +17,12 @@ limitations under the License.
 package cosign
 
 import (
+	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -30,6 +35,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/sigstore/cosign/v3/pkg/cosign"
 	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore/pkg/cryptoutils"
+	"github.com/sigstore/sigstore/pkg/signature"
 
 	testproxy "github.com/fluxcd/source-controller/tests/proxy"
 	testregistry "github.com/fluxcd/source-controller/tests/registry"
@@ -336,6 +343,40 @@ func TestPrivateKeyVerificationWithProxy(t *testing.T) {
 
 			_, err = verifier.Verify(ctx, ref)
 			g.Expect(err.Error()).To(ContainSubstring(tt.err))
+		})
+	}
+}
+
+func TestNewCosignVerifierWithPublicKey_HashFollowsCurve(t *testing.T) {
+	tests := []struct {
+		name  string
+		curve elliptic.Curve
+		hash  crypto.Hash
+	}{
+		{name: "P-256 with SHA-256", curve: elliptic.P256(), hash: crypto.SHA256},
+		{name: "P-384 with SHA-384", curve: elliptic.P384(), hash: crypto.SHA384},
+		{name: "P-521 with SHA-512", curve: elliptic.P521(), hash: crypto.SHA512},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			priv, err := ecdsa.GenerateKey(tt.curve, rand.Reader)
+			g.Expect(err).NotTo(HaveOccurred())
+			pub, err := cryptoutils.MarshalPublicKeyToPEM(priv.Public())
+			g.Expect(err).NotTo(HaveOccurred())
+
+			// Sign the way cosign does for this curve.
+			signer, err := signature.LoadECDSASigner(priv, tt.hash)
+			g.Expect(err).NotTo(HaveOccurred())
+			payload := []byte("payload")
+			sig, err := signer.SignMessage(bytes.NewReader(payload))
+			g.Expect(err).NotTo(HaveOccurred())
+
+			v, err := NewCosignVerifierFactory().NewCosignVerifier(context.Background(), WithPublicKey(pub))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(v.opts.SigVerifier.VerifySignature(bytes.NewReader(sig), bytes.NewReader(payload))).To(Succeed())
 		})
 	}
 }
