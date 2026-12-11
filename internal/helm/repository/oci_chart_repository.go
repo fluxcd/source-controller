@@ -327,17 +327,23 @@ func (r *OCIChartRepository) VerifyChart(ctx context.Context, chart *repo.ChartV
 	chart.URLs[0] = fmt.Sprintf("%s://%s", registry.OCIScheme, digestRef.String())
 
 	verificationResult := oci.VerificationResultFailed
+	var verifyErr error
 
-	// verify the chart
+	// verify the chart, any verifier may match
 	for _, verifier := range r.verifiers {
 		result, err := verifier.Verify(ctx, digestRef)
 		if err != nil {
-			return result, fmt.Errorf("failed to verify %s: %w", chart.URLs[0], err)
+			verifyErr = err
+			continue
 		}
 		if result == oci.VerificationResultSuccess {
 			return result, nil
 		}
 		verificationResult = result
+	}
+
+	if verifyErr != nil {
+		return oci.VerificationResultFailed, fmt.Errorf("failed to verify %s: %w", chart.URLs[0], verifyErr)
 	}
 
 	if verificationResult == oci.VerificationResultIgnored {
