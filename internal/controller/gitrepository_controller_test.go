@@ -4252,3 +4252,79 @@ func TestGitRepositoryReconciler_reconcileSource_verificationPolicyChange(t *tes
 		})
 	}
 }
+
+func TestGitRepositoryReconciler_reconcileSource_tagVerificationNoShortCircuit(t *testing.T) {
+	g := NewWithT(t)
+
+	server, err := gittestserver.NewTempGitServer()
+	g.Expect(err).NotTo(HaveOccurred())
+	defer os.RemoveAll(server.Root())
+	server.AutoCreate()
+	g.Expect(server.StartHTTP()).To(Succeed())
+	defer server.StopHTTP()
+
+	repoPath := "/test.git"
+	localRepo, err := initGitRepo(server, "testdata/git/repository", git.DefaultBranch, repoPath)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	headRef, err := localRepo.Head()
+	g.Expect(err).NotTo(HaveOccurred())
+	// The current tag object is unsigned, but points to the commit of the
+	// artifact that was produced from a previously verified tag object.
+	g.Expect(remoteTagForHead(localRepo, headRef, "v0.1.0")).To(Succeed())
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "keys", Namespace: "default"},
+		Data:       map[string][]byte{"foo": []byte(armoredKeyRingFixture)},
+	}
+
+	obj := &sourcev1.GitRepository{
+		ObjectMeta: metav1.ObjectMeta{
+			GenerateName: "tag-verification-",
+			Namespace:    "default",
+			Generation:   1,
+		},
+		Spec: sourcev1.GitRepositorySpec{
+			Interval: metav1.Duration{Duration: interval},
+			Timeout:  &metav1.Duration{Duration: timeout},
+			URL:      server.HTTPAddress() + repoPath,
+			Reference: &sourcev1.GitRepositoryRef{
+				Tag: "v0.1.0",
+			},
+			Verification: &sourcev1.GitRepositoryVerification{
+				Mode:      sourcev1.ModeGitTag,
+				SecretRef: meta.LocalObjectReference{Name: "keys"},
+			},
+		},
+		Status: sourcev1.GitRepositoryStatus{
+			Artifact: &meta.Artifact{
+				Revision: "v0.1.0@sha1:" + headRef.Hash().String(),
+				Path:     randStringRunes(10),
+			},
+			SourceVerificationMode:        new(sourcev1.ModeGitTag),
+			SourceVerificationFingerprint: verificationFingerprint(secret),
+		},
+	}
+	conditions.MarkTrue(obj, sourcev1.ArtifactInStorageCondition, meta.SucceededReason, "foo")
+	conditions.MarkTrue(obj, sourcev1.SourceVerifiedCondition, meta.SucceededReason, "verified")
+
+	c := fakeclient.NewClientBuilder().
+		WithScheme(testEnv.GetScheme()).
+		WithObjects(obj, secret).
+		WithStatusSubresource(&sourcev1.GitRepository{}).
+		Build()
+	r := &GitRepositoryReconciler{
+		Client:       c,
+		Recorder:     events.NewFakeRecorder(32, false),
+		Storage:      testStorage,
+		patchOptions: getPatchOptions(gitRepositoryReadyCondition.Owned, "sc"),
+	}
+
+	var commit git.Commit
+	var includes artifactSet
+	sp := patch.NewSerialPatcher(obj, c)
+	_, err = r.reconcileSource(ctx, sp, obj, &commit, &includes, t.TempDir())
+	g.Expect(err).To(HaveOccurred())
+	g.Expect(err.Error()).To(ContainSubstring("cannot verify signature of tag"))
+	g.Expect(conditions.IsFalse(obj, sourcev1.SourceVerifiedCondition)).To(BeTrue())
+}
