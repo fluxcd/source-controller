@@ -229,7 +229,10 @@ func (r *GitRepositoryReconciler) verifyHistory(ctx context.Context, obj *source
 	baseline := obj.Status.SourceVerificationRevision
 	forwardOnly := obj.Spec.Verification.ForwardOnly
 	if forwardOnly && baseline != "" && !force {
-		if result, err := r.checkAncestry(ctx, obj, authOpts, proxyOpts, dir, commit, baseline); err != nil || result == sreconcile.ResultEmpty {
+		deepCheckout := func() (*git.Commit, error) {
+			return r.gitCheckout(ctx, obj, authOpts, proxyOpts, dir, false, forwardOnlyDeepCloneDepth)
+		}
+		if result, err := r.checkAncestry(ctx, obj, dir, commit, baseline, deepCheckout); err != nil || result == sreconcile.ResultEmpty {
 			return result, err
 		}
 	}
@@ -259,7 +262,7 @@ func (r *GitRepositoryReconciler) verifyHistory(ctx context.Context, obj *source
 // is cleared and the reference is cloned again with forwardOnlyDeepCloneDepth
 // commits, verifying the signature again if the remote HEAD moved in between.
 func (r *GitRepositoryReconciler) checkAncestry(ctx context.Context, obj *sourcev1.GitRepository,
-	authOpts *git.AuthOptions, proxyOpts *transport.ProxyOptions, dir string, commit *git.Commit, baseline string) (sreconcile.Result, error) {
+	dir string, commit *git.Commit, baseline string, deepCheckout func() (*git.Commit, error)) (sreconcile.Result, error) {
 	const hint = "request a forced reconciliation with the reconcile.fluxcd.io/forceAt annotation to accept it as the new baseline"
 	ancestor := plumbing.NewHash(git.ExtractHashFromRevision(baseline).String())
 	if ancestor.IsZero() {
@@ -271,20 +274,21 @@ func (r *GitRepositoryReconciler) checkAncestry(ctx context.Context, obj *source
 
 	res, err := isDescendant(dir, plumbing.NewHash(commit.Hash.String()), ancestor)
 	if err == nil && res == ancestryTruncated && depthApplies {
-		if err := os.RemoveAll(dir); err == nil {
-			err = os.MkdirAll(dir, 0o700)
+		resetErr := os.RemoveAll(dir)
+		if resetErr == nil {
+			resetErr = os.MkdirAll(dir, 0o700)
 		}
-		if err != nil {
+		if resetErr != nil {
 			e := serror.NewGeneric(
-				fmt.Errorf("failed to reset temporary working directory: %w", err),
+				fmt.Errorf("failed to reset temporary working directory: %w", resetErr),
 				sourcev1.DirCreationFailedReason,
 			)
 			conditions.MarkTrue(obj, sourcev1.StorageOperationFailedCondition, e.Reason, "%s", e)
 			return sreconcile.ResultEmpty, e
 		}
-		c, err := r.gitCheckout(ctx, obj, authOpts, proxyOpts, dir, false, forwardOnlyDeepCloneDepth)
-		if err != nil {
-			return sreconcile.ResultEmpty, err
+		c, checkoutErr := deepCheckout()
+		if checkoutErr != nil {
+			return sreconcile.ResultEmpty, checkoutErr
 		}
 		if c == nil {
 			e := serror.NewGeneric(

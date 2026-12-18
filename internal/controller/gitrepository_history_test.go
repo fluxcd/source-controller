@@ -20,11 +20,16 @@ import (
 	"testing"
 	"time"
 
+	extgogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/go-git/go-git/v5/storage/memory"
 	. "github.com/onsi/gomega"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/fluxcd/pkg/git"
+	"github.com/fluxcd/pkg/runtime/conditions"
 
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
 )
@@ -98,4 +103,43 @@ func Test_cloneDepthApplies(t *testing.T) {
 	g.Expect(cloneDepthApplies(&sourcev1.GitRepositoryRef{Name: "refs/tags/v1.0.0^{}"})).To(BeTrue())
 	g.Expect(cloneDepthApplies(&sourcev1.GitRepositoryRef{Name: "refs/pull/420/head"})).To(BeFalse())
 	g.Expect(cloneDepthApplies(&sourcev1.GitRepositoryRef{Branch: "main", Commit: "abc"})).To(BeFalse())
+}
+
+func TestGitRepositoryReconciler_checkAncestryRetryErrors(t *testing.T) {
+	const baseline = "main@sha1:2222222222222222222222222222222222222222"
+	for _, tt := range []struct {
+		name       string
+		resetFails bool
+		condition  string
+		reason     string
+	}{
+		{"reset directory", true, sourcev1.StorageOperationFailedCondition, sourcev1.DirCreationFailedReason},
+		{"inspect second clone", false, sourcev1.FetchFailedCondition, sourcev1.GitOperationFailedReason},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			r := &GitRepositoryReconciler{}
+			obj := &sourcev1.GitRepository{}
+			dir := t.TempDir()
+			// A missing commit triggers a deeper checkout.
+			_, err := extgogit.PlainInit(dir, false)
+			g.Expect(err).NotTo(HaveOccurred())
+			commit := &git.Commit{Hash: git.Hash("1111111111111111111111111111111111111111")}
+			if tt.resetFails {
+				// The repository opens normally, but RemoveAll refuses a trailing dot.
+				dir += "/."
+			}
+			called := false
+			_, err = r.checkAncestry(t.Context(), obj, dir, commit, baseline, func() (*git.Commit, error) {
+				called = true
+				// Leave the reset directory empty so the second history read fails.
+				return commit, nil
+			})
+			g.Expect(err).To(HaveOccurred())
+			g.Expect(called).To(Equal(!tt.resetFails))
+			g.Expect(conditions.GetReason(obj, tt.condition)).To(Equal(tt.reason))
+			_, rejected := r.rejectedRevisions.Load(client.ObjectKeyFromObject(obj))
+			g.Expect(rejected).To(BeFalse())
+		})
+	}
 }
