@@ -1086,7 +1086,11 @@ func (r *GitRepositoryReconciler) gitCheckout(ctx context.Context, obj *sourcev1
 	// Only if the object has an existing artifact in storage, attempt to
 	// short-circuit clone operation. reconcileStorage has already verified
 	// that the artifact exists.
-	if optimized && conditions.IsTrue(obj, sourcev1.ArtifactInStorageCondition) {
+	// The short-circuit compares only the commit the tag points to, so it is
+	// disabled when the tag object's signature has to be verified: the tag
+	// can be replaced with a differently signed one for the same commit.
+	verifyTag := obj.Spec.Verification != nil && obj.Spec.Verification.VerifyTag()
+	if optimized && !verifyTag && conditions.IsTrue(obj, sourcev1.ArtifactInStorageCondition) {
 		if artifact := obj.GetArtifact(); artifact != nil {
 			cloneOpts.LastObservedCommit = artifact.Revision
 		}
