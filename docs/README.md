@@ -36,7 +36,7 @@
 | `--storage-adv-addr`                  | string        | The advertised address of the static file server.                                                                                                                                        |
 | `--storage-path`                      | string        | The local storage path.                                                                                                                                                                  |
 | `--token-cache-max-size`              | int           | The maximum amount of entries in the LRU cache used for tokens. (default 100, enabled)                                                                                                   |
-| `--spiffe-broker-endpoint`            | string        | The gRPC URL of the SPIFFE Broker endpoint.                                                                                                                                              |
+| `--spiffe-broker-endpoint`            | string        | The RFC 3986 URI of the SPIFFE Broker endpoint.                                                                                                                                              |
 | `--spiffe-broker-id`                  | strings       | SPIFFE ID of the SPIFFE Broker endpoint. Can be repeated.                                                                                                                                |
 | `--token-cache-max-duration`          | duration      | The maximum duration for which a token would be considered unexpired. This is capped at 1h. (default 1h)                                                                                 |
 | `--watch-all-namespaces`              | boolean       | Watch for custom resources in all namespaces, if set to false it will only watch the runtime namespace. (default true)                                                                   |
@@ -75,15 +75,16 @@ Invalid values cause source-controller to fail at startup.
 
 ### SPIFFE Broker API
 
-When `--spiffe-broker-endpoint` and at least one `--spiffe-broker-id` are set,
+When a SPIFFE Broker endpoint is configured (via `--spiffe-broker-endpoint` or
+`SPIFFE_BROKER_SOCKET`) and at least one `--spiffe-broker-id` is set,
 source-controller acquires an X.509-SVID from the SPIFFE Workload API and uses it to
 authenticate to the SPIFFE Broker API. The `SPIFFE_ENDPOINT_SOCKET` environment
 variable must point to the Workload API socket.
 
 The Broker is used to acquire JWT-SVIDs for object identity when a
 ServiceAccount sets `credential.auth.fluxcd.io/provider` to `spiffe`. The
-Broker endpoint is a TCP gRPC target, e.g.
-`dns:///spire-server.spire.svc.cluster.local:8443`.
+Broker endpoint is an RFC 3986 URI with either a `tcp` or `unix` scheme, e.g.
+`tcp://spire-server.spire.svc.cluster.local:8443`.
 
 Each `--spiffe-broker-id` value is interpreted like the SPIFFE IDs used by the
 mTLS flags. Invalid values cause source-controller to fail at startup.

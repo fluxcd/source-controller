@@ -57,7 +57,7 @@ import (
 	rreconcile "github.com/fluxcd/pkg/runtime/reconcile"
 	"github.com/fluxcd/pkg/runtime/secrets"
 	"github.com/fluxcd/pkg/sourceignore"
-	fluxbroker "github.com/fluxcd/pkg/spiffe/brokerapi"
+	"github.com/spiffe/go-spiffe/v2/exp/brokerapi"
 
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
 	"github.com/fluxcd/source-controller/internal/bucket/azure"
@@ -135,7 +135,7 @@ type BucketReconciler struct {
 	TokenCache     *cache.TokenCache
 
 	DefaultServiceAccount string
-	SPIFFEBroker          fluxbroker.Interface
+	SPIFFEBroker          *brokerapi.Client
 
 	patchOptions []patch.Option
 }
