@@ -34,9 +34,9 @@ import (
 	"github.com/fluxcd/pkg/runtime/events"
 	"github.com/fluxcd/pkg/runtime/logger"
 	"github.com/fluxcd/pkg/runtime/secrets"
-	fluxbroker "github.com/fluxcd/pkg/spiffe/brokerapi"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/opencontainers/go-digest"
+	"github.com/spiffe/go-spiffe/v2/exp/brokerapi"
 	ssh "golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -175,7 +175,7 @@ type GitRepositoryReconciler struct {
 	TokenCache     *cache.TokenCache
 
 	DefaultServiceAccount string
-	SPIFFEBroker          fluxbroker.Interface
+	SPIFFEBroker          *brokerapi.Client
 
 	requeueDependency time.Duration
 
