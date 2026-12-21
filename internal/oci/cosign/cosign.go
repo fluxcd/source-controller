@@ -18,7 +18,6 @@ package cosign
 
 import (
 	"context"
-	"crypto"
 	"crypto/tls"
 	"fmt"
 	"sync"
@@ -169,7 +168,8 @@ func (f *CosignVerifierFactory) NewCosignVerifier(ctx context.Context, opts ...O
 			return nil, err
 		}
 
-		checkOpts.SigVerifier, err = signature.LoadVerifier(pubKeyRaw, crypto.SHA256)
+		// The hash follows the key, as in cosign: SHA-384 for P-384, SHA-512 for P-521.
+		checkOpts.SigVerifier, err = signature.LoadDefaultVerifier(pubKeyRaw)
 		if err != nil {
 			return nil, err
 		}

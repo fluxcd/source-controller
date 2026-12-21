@@ -19,6 +19,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -384,6 +385,49 @@ func TestOCIChartRepository_VerifyChart(t *testing.T) {
 		g.Expect(err).ToNot(HaveOccurred())
 		g.Expect(result).To(Equal(oci.VerificationResultSuccess))
 		g.Expect(cv.URLs[0]).To(Equal(pinnedRef))
+	})
+
+	t.Run("succeeds when a later verifier matches after an error", func(t *testing.T) {
+		g := NewWithT(t)
+
+		r := OCIChartRepository{
+			URL:            *u,
+			RegistryClient: &mockRegistryClient{},
+			verifiers: []oci.Verifier{
+				&mockChartVerifier{result: oci.VerificationResultFailed, err: errors.New("no matching signatures")},
+				&mockChartVerifier{result: oci.VerificationResultSuccess},
+			},
+		}
+
+		cv := &repo.ChartVersion{
+			Metadata: &chart.Metadata{Name: "podinfo", Version: "1.0.0"},
+			URLs:     []string{chartRef},
+		}
+		result, err := r.VerifyChart(t.Context(), cv)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(result).To(Equal(oci.VerificationResultSuccess))
+	})
+
+	t.Run("returns the verifier error when no verifier matches", func(t *testing.T) {
+		g := NewWithT(t)
+
+		r := OCIChartRepository{
+			URL:            *u,
+			RegistryClient: &mockRegistryClient{},
+			verifiers: []oci.Verifier{
+				&mockChartVerifier{result: oci.VerificationResultFailed, err: errors.New("no matching signatures")},
+				&mockChartVerifier{result: oci.VerificationResultFailed, err: errors.New("no matching signatures")},
+			},
+		}
+
+		cv := &repo.ChartVersion{
+			Metadata: &chart.Metadata{Name: "podinfo", Version: "1.0.0"},
+			URLs:     []string{chartRef},
+		}
+		result, err := r.VerifyChart(t.Context(), cv)
+		g.Expect(err).To(HaveOccurred())
+		g.Expect(err.Error()).To(ContainSubstring("failed to verify"))
+		g.Expect(result).To(Equal(oci.VerificationResultFailed))
 	})
 
 	t.Run("pins the chart URL when the result is ignored", func(t *testing.T) {
