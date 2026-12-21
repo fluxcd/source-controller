@@ -742,6 +742,24 @@ cosign trusted-root create \
   ...
 ```
 
+If the signing infrastructure does not run a transparency log, for example a
+private PKI that timestamps signatures with an RFC 3161 timestamp authority,
+omit the `--rekor` flag and provide `--tsa`. When the trusted root contains no
+transparency logs, the controller skips transparency log verification and
+instead requires each signature to carry a timestamp from one of the trusted
+root's timestamp authorities, which is used to check that the signing
+certificate was valid at signing time. A trusted root with neither a
+transparency log nor a timestamp authority is rejected. When the trusted root
+contains no CT logs, embedded signed certificate timestamps (SCTs) are not
+required.
+
+```sh
+cosign trusted-root create \
+  --fulcio="url=https://ca.example.com,certificate-chain=/path/to/ca-chain.pem" \
+  --tsa="url=https://tsa.example.com/api/v1/timestamp,certificate-chain=/path/to/tsa-chain.pem" \
+  --out trusted_root.json
+```
+
 Create the Kubernetes Secret from the generated file:
 
 ```sh

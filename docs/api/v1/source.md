@@ -3800,7 +3800,10 @@ github.com/fluxcd/pkg/apis/meta.LocalObjectReference
 <p>TrustedRootSecretRef specifies the Kubernetes Secret containing a
 Sigstore trusted_root.json file. This enables verification against
 self-hosted Sigstore infrastructure (custom Fulcio CA, self-hosted
-Rekor instance). The Secret must contain a key named &ldquo;trusted_root.json&rdquo;.</p>
+Rekor instance). If the trusted root contains no transparency logs, a
+signed timestamp from one of its timestamp authorities is required
+instead of a transparency log entry. The Secret must contain a key named
+&ldquo;trusted_root.json&rdquo;.</p>
 </td>
 </tr>
 </tbody>

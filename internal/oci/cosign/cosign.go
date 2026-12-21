@@ -178,24 +178,15 @@ func (f *CosignVerifierFactory) NewCosignVerifier(ctx context.Context, opts ...O
 	}
 
 	// Keyless verification: when a custom trusted root is provided, use it
-	// directly instead of the public Sigstore infrastructure. The Rekor URL
-	// is extracted from the trusted root's transparency log entries.
+	// directly instead of the public Sigstore infrastructure.
 	if len(o.trustedRoot) > 0 {
 		customRoot, err := root.NewTrustedRootFromJSON(o.trustedRoot)
 		if err != nil {
 			return nil, fmt.Errorf("unable to parse trusted root: %w", err)
 		}
 
-		checkOpts.TrustedMaterial = customRoot
-
-		rekorURL, err := rekorURLFromTrustedRoot(customRoot)
-		if err != nil {
-			return nil, fmt.Errorf("unable to extract Rekor URL from trusted root: %w", err)
-		}
-
-		checkOpts.RekorClient, err = newRekorClient(rekorURL, o.tlsConfig)
-		if err != nil {
-			return nil, fmt.Errorf("unable to create Rekor client: %w", err)
+		if err := configureCustomTrustedRoot(checkOpts, customRoot, o.tlsConfig); err != nil {
+			return nil, err
 		}
 
 		return &CosignVerifier{opts: checkOpts, insecure: o.insecure}, nil
@@ -256,6 +247,50 @@ func (f *CosignVerifierFactory) NewCosignVerifier(ctx context.Context, opts ...O
 	}
 
 	return &CosignVerifier{opts: checkOpts, insecure: o.insecure}, nil
+}
+
+// configureCustomTrustedRoot sets up checkOpts to verify against a custom
+// trusted root.
+//
+// If the trusted root lists transparency logs, signatures are verified against
+// the Rekor instance named by the first log with a base URL.
+//
+// If the trusted root lists no transparency logs, as with a private PKI that
+// timestamps signatures with an RFC 3161 Timestamp Authority instead of
+// recording them in Rekor, transparency log verification is skipped and a
+// signed timestamp from one of the trusted root's Timestamp Authorities is
+// required instead. Without either, a short-lived certificate's validity at
+// signing time could not be established, so such a trusted root is rejected.
+//
+// If the trusted root lists no certificate transparency logs, embedded SCTs
+// are not required, since they could never be verified.
+func configureCustomTrustedRoot(checkOpts *cosign.CheckOpts, tr *root.TrustedRoot, tlsConfig *tls.Config) error {
+	checkOpts.TrustedMaterial = tr
+
+	if len(tr.CTLogs()) == 0 {
+		checkOpts.IgnoreSCT = true
+	}
+
+	if len(tr.RekorLogs()) == 0 {
+		if len(tr.TimestampingAuthorities()) == 0 {
+			return fmt.Errorf("trusted root must contain at least one transparency log or timestamp authority")
+		}
+		checkOpts.IgnoreTlog = true
+		checkOpts.UseSignedTimestamps = true
+		return nil
+	}
+
+	rekorURL, err := rekorURLFromTrustedRoot(tr)
+	if err != nil {
+		return fmt.Errorf("unable to extract Rekor URL from trusted root: %w", err)
+	}
+
+	checkOpts.RekorClient, err = newRekorClient(rekorURL, tlsConfig)
+	if err != nil {
+		return fmt.Errorf("unable to create Rekor client: %w", err)
+	}
+
+	return nil
 }
 
 // newRekorClient creates a Rekor client with optional TLS configuration.
