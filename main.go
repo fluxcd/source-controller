@@ -96,6 +96,8 @@ func init() {
 }
 
 func main() {
+	controller.ConfigureGitHTTPTransport()
+
 	const (
 		tokenCacheDefaultMaxSize = 100
 	)
