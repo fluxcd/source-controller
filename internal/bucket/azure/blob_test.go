@@ -202,6 +202,21 @@ func TestValidateSecret(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "invalid empty clientID",
+			secret:  &corev1.Secret{Data: map[string][]byte{clientIDField: {}}},
+			wantErr: true,
+		},
+		{
+			name:    "invalid empty clientSecret",
+			secret:  &corev1.Secret{Data: map[string][]byte{tenantIDField: []byte("some-tenant-id-"), clientIDField: []byte("some-client-id-"), clientSecretField: {}}},
+			wantErr: true,
+		},
+		{
+			name:    "invalid empty sasKey",
+			secret:  &corev1.Secret{Data: map[string][]byte{sasKeyField: {}}},
+			wantErr: true,
+		},
+		{
 			name:   "valid nil secret",
 			secret: nil,
 		},

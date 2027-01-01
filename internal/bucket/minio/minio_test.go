@@ -571,6 +571,21 @@ func TestValidateSecret(t *testing.T) {
 			secret: emptySecret.DeepCopy(),
 			error:  true,
 		},
+		{
+			name:   "empty accesskey",
+			secret: &corev1.Secret{Data: map[string][]byte{"accesskey": {}, "secretkey": []byte("secret")}},
+			error:  true,
+		},
+		{
+			name:   "empty secretkey",
+			secret: &corev1.Secret{Data: map[string][]byte{"accesskey": []byte("access"), "secretkey": {}}},
+			error:  true,
+		},
+		{
+			name:   "empty accesskey and secretkey",
+			secret: &corev1.Secret{Data: map[string][]byte{"accesskey": {}, "secretkey": {}}},
+			error:  true,
+		},
 	}
 	for _, testCase := range testCases {
 		tt := testCase

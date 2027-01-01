@@ -244,10 +244,10 @@ func ValidateSecret(secret *corev1.Secret) error {
 		return nil
 	}
 	err := fmt.Errorf("invalid '%s' secret data: required fields 'accesskey' and 'secretkey'", secret.Name)
-	if _, ok := secret.Data["accesskey"]; !ok {
+	if v, ok := secret.Data["accesskey"]; !ok || len(v) == 0 {
 		return err
 	}
-	if _, ok := secret.Data["secretkey"]; !ok {
+	if v, ok := secret.Data["secretkey"]; !ok || len(v) == 0 {
 		return err
 	}
 	return nil
