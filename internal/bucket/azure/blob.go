@@ -224,23 +224,23 @@ func ValidateSecret(secret *corev1.Secret) error {
 	}
 
 	var valid bool
-	if _, hasTenantID := secret.Data[tenantIDField]; hasTenantID {
-		if _, hasClientID := secret.Data[clientIDField]; hasClientID {
-			if _, hasClientSecret := secret.Data[clientSecretField]; hasClientSecret {
+	if v, hasTenantID := secret.Data[tenantIDField]; hasTenantID && len(v) > 0 {
+		if v, hasClientID := secret.Data[clientIDField]; hasClientID && len(v) > 0 {
+			if v, hasClientSecret := secret.Data[clientSecretField]; hasClientSecret && len(v) > 0 {
 				valid = true
 			}
-			if _, hasClientCertificate := secret.Data[clientCertificateField]; hasClientCertificate {
+			if v, hasClientCertificate := secret.Data[clientCertificateField]; hasClientCertificate && len(v) > 0 {
 				valid = true
 			}
 		}
 	}
-	if _, hasClientID := secret.Data[clientIDField]; hasClientID {
+	if v, hasClientID := secret.Data[clientIDField]; hasClientID && len(v) > 0 {
 		valid = true
 	}
-	if _, hasAccountKey := secret.Data[accountKeyField]; hasAccountKey {
+	if v, hasAccountKey := secret.Data[accountKeyField]; hasAccountKey && len(v) > 0 {
 		valid = true
 	}
-	if _, hasSasKey := secret.Data[sasKeyField]; hasSasKey {
+	if v, hasSasKey := secret.Data[sasKeyField]; hasSasKey && len(v) > 0 {
 		valid = true
 	}
 	if _, hasAuthorityHost := secret.Data[authorityHostField]; hasAuthorityHost {
